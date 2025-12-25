@@ -17,6 +17,8 @@ import (
 	"sync"
 )
 
+var execCommand = exec.Command
+
 // 下载m3u8文件
 func downloadM3U8(url string) (string, error) {
 	baseName := filepath.Base(url)
@@ -162,18 +164,29 @@ func downloadChunks(key []byte, urls []string) (int, error) {
 }
 
 func mergeFile(count int) error {
-	// ffmpeg -i "concat:ttt.ts|tt2.ts" -c copy output.ts
-	files := make([]string, count)
-	for i := range files {
-		files[i] = strconv.Itoa(i) + ".ts"
+	var fileListContent strings.Builder
+	for i := 0; i < count; i++ {
+		fileListContent.WriteString(fmt.Sprintf("file '%d.ts'\n", i))
 	}
 
-	// Too many open files
-	// ulimit -n 1024
+	tmpFile, err := ioutil.TempFile(".", "files-*.txt")
+	if err != nil {
+		return err
+	}
+	listFileName := tmpFile.Name()
+	defer os.Remove(listFileName)
 
-	fmt.Println("ffmpeg", "-i", fmt.Sprintf("\"concat:%s\"", strings.Join(files, "|")), "-c", "copy", "merge.ts")
+	if _, err := tmpFile.WriteString(fileListContent.String()); err != nil {
+		tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
 
-	cmd := exec.Command("ffmpeg", "-i", fmt.Sprintf("concat:%s", strings.Join(files, "|")), "-c", "copy", "merge.ts")
+	fmt.Println("ffmpeg", "-f", "concat", "-safe", "0", "-i", listFileName, "-c", "copy", "merge.ts")
+
+	cmd := execCommand("ffmpeg", "-f", "concat", "-safe", "0", "-i", listFileName, "-c", "copy", "merge.ts")
 	o, e := cmd.CombinedOutput()
 	fmt.Println(string(o))
 	return e
