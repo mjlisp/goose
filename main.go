@@ -7,7 +7,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/ioutil"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,27 @@ import (
 	"strings"
 	"sync"
 )
+
+func downloadFile(url string, filepath string) error {
+	resp, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("bad status: %s", resp.Status)
+	}
+
+	out, err := os.Create(filepath)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	_, err = io.Copy(out, resp.Body)
+	return err
+}
 
 // 下载m3u8文件
 func downloadM3U8(url string) (string, error) {
@@ -29,8 +52,7 @@ func downloadM3U8(url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.Command("wget", url)
-	err = cmd.Run()
+	err = downloadFile(url, baseName)
 	if err != nil {
 		return "", err
 	}
@@ -62,8 +84,7 @@ func getUrls(prefix, filename string) ([]byte, []string, error) {
 		urls[i] = prefix + string(lv1[0])
 	}
 
-	cmd := exec.Command("wget", string(keyUrl[1]), "-O", "key")
-	err = cmd.Run()
+	err = downloadFile(string(keyUrl[1]), "key")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -111,8 +132,7 @@ func downloadChunks(key []byte, urls []string) (int, error) {
 				// 下载文件
 				fmt.Printf("downloading %d %s\n", t.num, t.url)
 				filename := strconv.Itoa(t.num) + ".ts"
-				cmd := exec.Command("wget", t.url, "-O", filename)
-				err := cmd.Run()
+				err := downloadFile(t.url, filename)
 				if err != nil {
 					fmt.Println("error", err)
 				}
@@ -152,7 +172,7 @@ func downloadChunks(key []byte, urls []string) (int, error) {
 		bm := cipher.NewCBCDecrypter(block, bytes.Repeat([]byte{0}, 16))
 		bm.CryptBlocks(pt, fileData)
 
-		err = ioutil.WriteFile(rs.filename, pt, 0755)
+		err = ioutil.WriteFile(rs.filename, pt, 0666)
 		if err != nil {
 			return 0, err
 		}
